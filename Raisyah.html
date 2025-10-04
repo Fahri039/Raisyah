@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Pelapor Sampah Sungai & Laut</title>
+
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-sA+e2q0TqC6Xo3k9pZ0k0q2QGQ1p0cYxD8Y9g3r3Z3k=" crossorigin=""/>
+
+    <style>
+        :root{
+            --bg:#f4f7f9;
+            --card:#ffffff;
+            --accent:#0b7dda;
+            --muted:#6b7280;
+            --success:#16a34a;
+        }
+        *{box-sizing:border-box}
+        body{
+            margin:0;
+            font-family:Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+            background:linear-gradient(180deg,var(--bg),#eef3f8);
+            color:#0f172a;
+            min-height:100vh;
+            display:flex;
+            flex-direction:column;
+            gap:16px;
+            padding:18px;
+        }
+
+        header{
+            display:flex;
+            align-items:center;
+            justify-content:space-between;
+            gap:12px;
+            flex-wrap:wrap;
+        }
+        header h1{
+            margin:0;
+            font-size:1.25rem;
+        }
+        header p{margin:0;color:var(--muted);font-size:0.95rem}
+
+        main{
+            display:grid;
+            grid-template-columns: 360px 1fr;
+            gap:18px;
+            align-items:start;
+        }
+
+        /* Left panel (form + stats) */
+        .panel{
+            background:var(--card);
+            border-radius:12px;
+            padding:14px;
+            box-shadow:0 6px 18px rgba(12,20,40,0.06);
+        }
+        form .row{display:flex;gap:8px;margin-bottom:10px}
+        label{display:block;font-size:0.85rem;margin-bottom:6px;color:var(--muted)}
+        input[type="text"], select, textarea{
+            width:100%;
+            padding:8px 10px;
+            border-radius:8px;
+            border:1px solid #e6eef6;
+            background:#fbfdff;
+            font-size:0.95rem;
+            resize:vertical;
+        }
+        textarea{min-height:80px}
+
+        .btn{
+            display:inline-flex;
+            align-items:center;
+            gap:8px;
+            padding:8px 12px;
+            border-radius:10px;
+            border:0;
+            cursor:pointer;
+            font-weight:600;
+            background:var(--accent);
+            color:white;
+        }
+        .btn.ghost{
+            background:transparent;color:var(--accent);border:1px solid rgba(11,125,218,0.12);
+        }
+        .btn.danger{background:#ef4444}
+
+        #map{height:78vh;border-radius:12px;box-shadow:0 6px 18px rgba(12,20,40,0.06);overflow:hidden}
+
+        .small{
+            font-size:0.9rem;color:var(--muted)
+        }
+
+        .preview{
+            display:block;
+            margin-top:8px;
+            max-width:100%;
+            border-radius:8px;
+            border:1px solid #e8eef6;
+        }
+
+        .reports-list{
+            margin-top:12px;
+            display:flex;
+            flex-direction:column;
+            gap:8px;
+            max-height:220px;
+            overflow:auto;
+            padding-right:6px;
+        }
+        .report-item{
+            padding:8px;
+            border-radius:8px;
+            background:linear-gradient(180deg,#fff,#fbfdff);
+            border:1px solid #eef6fb;
+            display:flex;
+            gap:8px;
+            align-items:center;
+            justify-content:space-between;
+        }
+        .report-left{display:flex;gap:8px;align-items:center}
+        .tag{
+            font-size:0.75rem;padding:4px 8px;border-radius:999px;border:1px solid #e6eef6;
+            background:#f8fbff;color:var(--muted)
+        }
+
+        footer{color:var(--muted);font-size:0.85rem;text-align:center;margin-top:6px}
+
+        /* Responsive */
+        @media (max-width:980px){
+            main{grid-template-columns:1fr; }
+            #map{height:56vh}
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <div>
+            <h1>Pelapor Sampah Sungai & Laut</h1>
+            <p class="small">Laporkan titik sampah, simpan data di perangkat, dan ekspor CSV untuk aksi lanjutan.</p>
+        </div>
+        <div>
+            <button class="btn" id="btnExport">Export CSV</button>
+            <button class="btn ghost" id="btnClear">Hapus Semua</button>
+        </div>
+    </header>
+
+    <main>
+        <section class="panel" aria-labelledby="formTitle">
+            <h2 id="formTitle" style="margin-top:0">Buat Laporan</h2>
+
+            <form id="reportForm">
+                <label for="title">Judul</label>
+                <input id="title" type="text" placeholder="Contoh: Tumpukan plastik di muara" required>
+
+                <label for="category">Kategori Sampah</label>
+                <select id="category" required>
+                    <option value="Plastik">Plastik</option>
+                    <option value="Karet">Karet</option>
+                    <option value="Logam">Logam</option>
+                    <option value="Kertas">Kertas</option>
+                    <option value="Kayu">Kayu</option>
+                    <option value="Lainnya">Lainnya</option>
+                </select>
+
+                <label for="desc">Deskripsi singkat</label>
+                <textarea id="desc" placeholder="Tambahkan detail, misal ukuran tumpukan, akses, bahaya..."></textarea>
+
+                <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
+                    <button type="button" class="btn ghost" id="getLocation">Ambil Lokasi Saat Ini</button>
+                    <span id="locStatus" class="small">Belum ada lokasi</span>
+                </div>
+
+                <label for="photo" style="margin-top:10px">Foto (opsional)</label>
+                <input id="photo" type="file" accept="image/*">
+                <img id="photoPreview" class="preview" alt="" style="display:none">
+
+                <div style="display:flex;gap:8px;margin-top:12px">
+                    <button class="btn" type="submit">Kirim Laporan</button>
+                    <button class="btn ghost" id="btnCenterMap" type="button">Center ke Lokasi</button>
+                </div>
+            </form>
+
+            <hr style="margin:12px 0;border:0;border-top:1px solid #eef6fb" />
+
+            <div>
+                <h3 style="margin:0 0 8px 0">Statistik singkat</h3>
+                <div id="stats" class="small">Memuat...</div>
+            </div>
+
+            <div style="margin-top:8px">
+                <h3 style="margin:0 0 8px 0">Laporan Terbaru</h3>
+                <div class="reports-list" id="reportsList" aria-live="polite"></div>
+            </div>
+        </section>
+
+        <section id="map" aria-label="Peta lokasi laporan"></section>
+    </main>
+
+    <footer>
+        Aplikasi demo — untuk aksi nyata, hubungkan ke server/DB dan jaringan relawan. © {2025}
+    </footer>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-QV3XnY0gk9p0ZpZ0k0q2QGQ1p0cYxD8Y9g3r3Z3k=" crossorigin=""></script>
+
+    <script>
+        // ====== Utility & storage keys ======
+        const STORAGE_KEY = 'pelapor_sampah_reports_v1';
+
+        // ====== App state ======
+        let map, markersLayer;
+        let currentPos = null; // {lat,lng}
+        let reports = []; // loaded from storage
+
+        // ====== Init map ======
+        function initMap(){
+            map = L.map('map', {zoomControl:true}).setView([-6.200000,106.816666], 6); // default Indonesia view
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                maxZoom: 19,
+                attribution: '&copy; OpenStreetMap contributors'
+            }).addTo(map);
+
+            markersLayer = L.layerGroup().addTo(map);
+
+            // Allow clicking map to set current position
+            map.on('click', (e) => {
+                currentPos = {lat: e.latlng.lat, lng: e.latlng.lng};
+                document.getElementById('locStatus').textContent = `Lokasi: ${currentPos.lat.toFixed(5)}, ${currentPos.lng.toFixed(5)}`;
+            });
+        }
+
+        // ====== Storage functions ======
+        function loadReports(){
+            try{
+                const raw = localStorage.getItem(STORAGE_KEY);
+                reports = raw ? JSON.parse(raw) : [];
+            }catch(e){
+                console.error('Load error', e);
+                reports = [];
+            }
+        }
+        function saveReports(){
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(reports));
+        }
+
+        // ====== Render ======
+        function renderReportsList(){
+            const list = document.getElementById('reportsList');
+            if(!list) return; // Safegaurd
+
+            list.innerHTML = '';
+            if(reports.length === 0){
+                list.innerHTML = '<div class="small">Belum ada laporan</div>';
+                return;
+            }
+            // newest first
+            [...reports].reverse().forEach(r=>{
+                const el = document.createElement('div');
+                el.className = 'report-item';
+                // Gunakan escapeHtml untuk mencegah XSS
+                const safeTitle = escapeHtml(r.title);
+                const safeCategory = escapeHtml(r.category);
+                const safeCategoryInitial = safeCategory[0] || 'S';
+
+                el.innerHTML = `
+                    <div class="report-left">
+                        <div style="width:42px;height:42px;border-radius:6px;background:#f6fbff;border:1px solid #eef6fb;display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--muted)">${safeCategoryInitial}</div>
+                        <div>
+                            <div style="font-weight:600">${safeTitle}</div>
+                            <div class="small">${new Date(r.createdAt).toLocaleString()}</div>
+                        </div>
+                    </div>
+                    <div style="display:flex;gap:8px;align-items:center">
+                        <div class="tag">${safeCategory}</div>
+                        <button class="btn ghost" onclick="centerToReport('${r.id}')">Buka</button>
+                        <button class="btn" style="background:#f97316" onclick="removeReport('${r.id}')">Hapus</button>
+                    </div>
+                `;
+                list.appendChild(el);
+            });
+        }
+
+        function renderMarkers(){
+            if(!markersLayer) return; // Safegaurd
+            markersLayer.clearLayers();
+            reports.forEach(r=>{
+                if(!r.location) return;
+                const marker = L.marker([r.location.lat, r.location.lng]);
+                
+                // Konten Popup
+                let content = `<strong>${escapeHtml(r.title)}</strong><br>${escapeHtml(r.category)}<br>${new Date(r.createdAt).toLocaleString()}`;
+                if(r.photoDataUrl){
+                    content += `<br><img src="${r.photoDataUrl}" alt="foto" style="max-width:180px;border-radius:6px;margin-top:6px">`;
+                }
+                marker.bindPopup(content);
+                markersLayer.addLayer(marker);
+            });
+        }
+
+        function updateStats(){
+            const statsEl = document.getElementById('stats');
+            if(!statsEl) return; // Safegaurd
+
+            if(reports.length===0){
+                statsEl.textContent = 'Belum ada data';
+                return;
+            }
+            const byCat = reports.reduce((acc,r)=>{ acc[r.category]= (acc[r.category]||0)+1; return acc; }, {});
+            const parts = Object.keys(byCat).map(k=>`${k}: ${byCat[k]}`);
+            statsEl.textContent = `Total laporan: ${reports.length}. ${parts.join(' · ')}`;
+        }
+
+        // ====== Handlers ======
+        function handleFormSubmit(ev){
+            ev.preventDefault();
+            const t = document.getElementById('title').value.trim();
+            const cat = document.getElementById('category').value;
+            const desc = document.getElementById('desc').value.trim();
+            if(!t) return alert('Masukkan judul laporan.');
+            if(!currentPos) {
+                if(!confirm('Lokasi belum dipilih. Kirim tanpa lokasi? (Laporan tanpa lokasi tidak muncul di peta)')) {
+                    return;
+                }
+            }
+
+            const fileInput = document.getElementById('photo');
+            const file = fileInput.files[0];
+            if(file){
+                // convert to dataURL then save
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    const dataUrl = e.target.result;
+                    createReport(t, cat, desc, currentPos, dataUrl);
+                    fileInput.value = '';
+                    document.getElementById('photoPreview').style.display = 'none';
+                };
+                reader.readAsDataURL(file);
+            } else {
+                createReport(t, cat, desc, currentPos, null);
+            }
+        }
+
+        function createReport(title, category, desc, location, photoDataUrl){
+            const id = 'r_' + Date.now() + '_' + Math.random().toString(36).slice(2,8);
+            const r = {
+                id, title, category, desc, location, photoDataUrl, createdAt: Date.now()
+            };
+            reports.push(r);
+            saveReports();
+            renderReportsList();
+            renderMarkers();
+            updateStats();
+
+            // center and open marker
+            if(location){
+                map.setView([location.lat, location.lng], 15);
+                // Beri sedikit waktu agar map selesai bergerak sebelum membuka popup
+                setTimeout(()=> centerToReport(id, true), 300); 
+            }
+            // reset form text
+            document.getElementById('reportForm').reset();
+            currentPos = null;
+            document.getElementById('locStatus').textContent = 'Belum ada lokasi';
+            alert('Laporan tersimpan di perangkat Anda.');
+        }
+
+        // Dipanggil dari tombol "Buka" di daftar laporan
+        function centerToReport(id, openPopup=false){
+            const r = reports.find(x=>x.id===id);
+            if(!r) return alert('Laporan tidak ditemukan');
+            if(!r.location) return alert('Laporan ini tidak memiliki lokasi.');
+            
+            map.setView([r.location.lat, r.location.lng], 16);
+            
+            // open popup for marker - find marker based on LatLng
+            markersLayer.eachLayer(layer=>{
+                const latlng = layer.getLatLng();
+                // Gunakan perbandingan toleransi kecil karena float precision
+                if(Math.abs(latlng.lat - r.location.lat) < 1e-6 && Math.abs(latlng.lng - r.location.lng) < 1e-6){
+                    if(openPopup) layer.openPopup();
+                }
+            });
+        }
+
+        // Dipanggil dari tombol "Hapus" di daftar laporan
+        function removeReport(id){
+            if(!confirm('Hapus laporan ini? Tindakan tidak dapat dibatalkan.')) return;
+            reports = reports.filter(r=>r.id!==id);
+            saveReports();
+            renderReportsList();
+            renderMarkers();
+            updateStats();
+        }
+
+        // ====== Event Listeners ======
+        
+        // Ambil Lokasi Saat Ini
+        document.getElementById('getLocation').addEventListener('click', ()=>{
+            const locStatusEl = document.getElementById('locStatus');
+            if(!navigator.geolocation){
+                return alert('Geolocation tidak didukung di browser ini.');
+            }
+            locStatusEl.textContent = 'Mencari lokasi...';
+            navigator.geolocation.getCurrentPosition(pos=>{
+                currentPos = {lat: pos.coords.latitude, lng: pos.coords.longitude};
+                locStatusEl.textContent = `Lokasi: ${currentPos.lat.toFixed(5)}, ${currentPos.lng.toFixed(5)}`;
+                // center map
+                map.setView([currentPos.lat, currentPos.lng], 15);
+            }, err=>{
+                console.error(err);
+                locStatusEl.textContent = 'Gagal mendapatkan lokasi';
+                alert('Gagal mendapatkan lokasi. Pastikan izin diberikan.');
+            }, {enableHighAccuracy:true, timeout:10000});
+        });
+
+        // Center map to current position button
+        document.getElementById('btnCenterMap').addEventListener('click', ()=>{
+            if(currentPos){
+                map.setView([currentPos.lat, currentPos.lng], 15);
+            } else {
+                alert('Belum ada lokasi saat ini. Gunakan "Ambil Lokasi Saat Ini" atau klik di peta.');
+            }
+        });
+
+        // Photo preview
+        document.getElementById('photo').addEventListener('change', (ev)=>{
+            const f = ev.target.files[0];
+            const img = document.getElementById('photoPreview');
+            if(!f){ img.style.display='none'; img.src=''; return; }
+            const reader = new FileReader();
+            reader.onload = (e)=>{ img.src = e.target.result; img.style.display='block'; };
+            reader.readAsDataURL(f);
+        });
+
+        // Export CSV
+        document.getElementById('btnExport').addEventListener('click', ()=>{
+            if(reports.length===0) return alert('Tidak ada laporan untuk diekspor.');
+            const csv = reportsToCSV(reports);
+            const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `laporan_sampah_${new Date().toISOString().slice(0,10)}.csv`;
+            a.click();
+            URL.revokeObjectURL(url);
+        });
+
+        // Clear all
+        document.getElementById('btnClear').addEventListener('click', ()=>{
+            if(!confirm('Hapus seluruh laporan dari perangkat?')) return;
+            reports = [];
+            saveReports();
+            renderReportsList();
+            renderMarkers();
+            updateStats();
+        });
+
+        // ====== Helpers (untuk keamanan dan fungsionalitas) ======
+        function escapeHtml(s){
+            if(!s) return '';
+            return String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#039;');
+        }
+
+        function reportsToCSV(reps){
+            // fields: id,title,category,desc,lat,lng,createdAt,photo_base64_present
+            const rows = [['id','title','category','description','lat','lng','createdAt','hasPhoto']];
+            reps.forEach(r=>{
+                const lat = r.location ? r.location.lat : '';
+                const lng = r.location ? r.location.lng : '';
+                const hasPhoto = r.photoDataUrl ? '1' : '0';
+                // Fungsi untuk mengamankan string dalam CSV (mengganti kutip ganda dan membungkus dengan kutip ganda)
+                const safe = v => `"${String(v||'').replaceAll('"','""')}"`; 
+                rows.push([safe(r.id), safe(r.title), safe(r.category), safe(r.desc), lat, lng, new Date(r.createdAt).toISOString(), hasPhoto]);
+            });
+            return rows.map(r=>r.join(',')).join('\n');
+        }
+
+        // ====== Init App (Immediate Invoked Function Expression) ======
+        (function(){
+            initMap();
+            loadReports();
+            renderReportsList();
+            renderMarkers();
+            updateStats();
+
+            // bind form
+            document.getElementById('reportForm').addEventListener('submit', handleFormSubmit);
+
+            // improve accessibility: keyboard focus for map container
+            document.getElementById('map').tabIndex = -1;
+        })();
+    </script>
+</body>
+</html>b  
